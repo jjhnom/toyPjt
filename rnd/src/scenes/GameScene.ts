@@ -56,6 +56,7 @@ import { BossVfxController } from '../ui/BossVfxController';
 import { codexManager } from '../systems/CodexManager';
 import { resolveSynergies, SYNERGY_IDS } from '../config/synergyData';
 import { STAGES, getStageScaling, SPAWN_INTERVAL_MS, STAGE_RECOVERY_RATIO, SUMMONING_CIRCLE } from '../config/stageData';
+import { endlessCombatScaling } from '../config/endlessCombatData';
 import { endlessRecordManager } from '../systems/EndlessRecordManager';
 import { StageProgression } from '../systems/StageProgression';
 import { EncounterHazards, HazardKind } from '../entities/EncounterHazards';
@@ -64,7 +65,7 @@ import { killReward, roomClearReward, waveEnemyTypes } from '../systems/Encounte
 import { CombatMeasurements } from '../systems/CombatMeasurements';
 import { RevivalPause } from '../systems/RevivalPause';
 
-interface SpawnRequest { archetype: EnemyArchetype; x: number; y: number; hp: number; damage: number; speed: number;visualBossId?:BossId }
+interface SpawnRequest { archetype: EnemyArchetype; x: number; y: number; hp: number; damage: number; speed: number; visualBossId?:BossId; rewardEligible: boolean }
 
 interface DoorVisual {
   direction: DoorDirection;
@@ -335,6 +336,8 @@ export class GameScene extends Phaser.Scene {
       for (const drone of this.squad.drones) drone.destroy();
       this.squad.drones = [];
       this.squad.roster.restore(checkpoint.roster, this.stats.stageIndex);
+      this.squad.roster.bindStageEconomy(this.progression.current,
+        this.gridManager.grid.flat().filter((room): room is RoomNode => !!room), this.progression.mutation);
       this.squad.restoreHero(checkpoint.hero);
       this.squad.syncRoster();
       this.squad.health.reset(checkpoint.leaderHealth.maxHp);
@@ -715,6 +718,7 @@ export class GameScene extends Phaser.Scene {
 
     // COMBAT / ELITE / BOSS 방: 문 잠금 및 웨이브 시작
     this.roomState = 'LOCKED_WAVES';
+    this.squad.beginCombatSupply(room.id);
     this.currentWave = 0;
     this.totalWavesInRoom = room.waveCount;
     this.nextWaveTimerMs = 200;
@@ -730,17 +734,17 @@ export class GameScene extends Phaser.Scene {
       this.showBanner('봉인 해제 시작\n수호자를 물리치고 소환진을 정화하세요');
       for (let i = 0; i < types.length; i++) {
         const escort = this.getPerimeterSpawnPoint(i);
-        this.queueEnemy(types[i], escort.x, escort.y);
+        this.queueEnemy(types[i], escort.x, escort.y, undefined, true);
       }
       this.refreshHud();
       return;
     }
     if (room.type === 'BOSS') {
       this.showBanner(`${stage.bossName}\n${isBossId(stage.bossId) ? BOSS_PROFILES[stage.bossId].hint : '공격 예고를 피해 이동하세요'}`);
-      this.queueEnemy(types[0], ARENA_BOUNDS.centerX, ARENA_BOUNDS.top + 110);
+      this.queueEnemy(types[0], ARENA_BOUNDS.centerX, ARENA_BOUNDS.top + 110, undefined, true);
       for (let i = 1; i < types.length; i++) {
         const pos = this.getPerimeterSpawnPoint(i - 1);
-        this.queueEnemy(types[i], pos.x, pos.y);
+        this.queueEnemy(types[i], pos.x, pos.y, undefined, true);
       }
       this.bossPatternLeft = 2400;
       this.refreshHud();
@@ -749,21 +753,22 @@ export class GameScene extends Phaser.Scene {
 
     for (let i = 0; i < types.length; i++) {
       const pos = this.getPerimeterSpawnPoint(types[i] === 'ELITE_BRUTE' ? 99 : i);
-      this.queueEnemy(types[i], pos.x, pos.y);
+      this.queueEnemy(types[i], pos.x, pos.y, undefined, true);
     }
 
     this.refreshHud();
   }
 
-  private queueEnemy(archetype: EnemyArchetype, x: number, y: number,visualBossId?:BossId): void {
-    const scaling = getStageScaling(this.progression.index, this.progression.mutation);
+  private queueEnemy(archetype: EnemyArchetype, x: number, y: number,visualBossId?:BossId, rewardEligible = false): void {
+    const base = getStageScaling(this.progression.index, this.progression.mutation);
+    const scaling = this.squad.roster.endlessEconomy ? endlessCombatScaling(this.progression.index, base, this.progression.mutation) : base;
     const room = this.gridManager.getCurrentRoom();
     const local = (1 + 0.4 * this.gridManager.getDepth(room)) * (1 + 0.05 * Math.max(0, this.currentWave - 1));
     const boss = archetype === 'BOSS_CORE';
     this.pendingSpawns.push({ archetype, x, y,
       hp: (boss ? scaling.bossHpMult : scaling.enemyHpMult) * local,
       damage: boss ? scaling.bossDamageMult : scaling.enemyDamageMult,
-      speed: scaling.enemySpeedMult,...(visualBossId?{visualBossId}:{}) });
+      speed: scaling.enemySpeedMult, rewardEligible, ...(visualBossId?{visualBossId}:{}) });
   }
 
   private processSpawns(delta: number): void {
@@ -774,6 +779,7 @@ export class GameScene extends Phaser.Scene {
     const spawn = this.pendingSpawns[0];
     const enemy = this.enemies.spawnEnemy(spawn.archetype, spawn.x, spawn.y, spawn.hp, spawn.damage, spawn.speed);
     if (!enemy) return; // Required spawns remain queued when the pool is exhausted.
+    enemy.rewardEligible = spawn.rewardEligible;
     const monster=regionalMonster(this.progression.current.bossId,spawn.archetype);
     if(monster)enemy.applyRegionalMonster(monster);
     if (spawn.archetype === 'BOSS_CORE' && isBossId(this.progression.current.bossId)) {
@@ -1149,7 +1155,9 @@ export class GameScene extends Phaser.Scene {
       this.damageTexts.spawnText(this.squad.leader.x, this.squad.leader.y - 36, `Lv.${this.squad.hero.level}`, '#cfb7ff');
       this.particles.emitSkill('buff', this.squad.leader.x, this.squad.leader.y, 'SPARK_SPIRIT');
     }
-    this.squad.roster.grantReward(killReward(enemy.spec.archetype, this.progression.index, undefined, this.progression.mutation), 0, 'kill', enemy.spec.archetype);
+    const killMinerals = this.squad.roster.rewardForKill(this.gridManager.getCurrentRoom().id,
+      killReward(enemy.spec.archetype, this.progression.index, undefined, this.progression.mutation), enemy.rewardEligible);
+    this.squad.roster.grantReward(killMinerals, 0, 'kill', enemy.spec.archetype);
     this.particles.emitBurst(enemy.x, enemy.y, 0xf2c17c, 8, 190);
     if (enemy.spec.archetype === 'BOSS_CORE') {
       this.bossAudio.clear();
@@ -1202,7 +1210,7 @@ export class GameScene extends Phaser.Scene {
   }
 
   private openCombatRewardModal(room: RoomNode): void {
-    const reward = roomClearReward(room.type, this.progression.index, this.progression.mutation);
+    const reward = this.squad.roster.rewardForRoom(room.id, roomClearReward(room.type, this.progression.index, this.progression.mutation), room.type === 'EVENT');
     this.squad.roster.grantReward(reward, 0, 'room', room.type);
     if (room.type === 'EVENT') {
       this.squad.roster.grantReward(0, SUMMONING_CIRCLE.vouchers, 'circle', 'CHALLENGE');
@@ -1236,6 +1244,7 @@ export class GameScene extends Phaser.Scene {
     this.rewardModalOpen = false;
     if (choice === 'CHALLENGE') {
       this.roomState = 'LOCKED_WAVES';
+      this.squad.beginCombatSupply(room.id);
       this.currentWave = 0;
       this.totalWavesInRoom = 1;
       this.nextWaveTimerMs = 200;
@@ -1302,6 +1311,8 @@ export class GameScene extends Phaser.Scene {
     if (room.cleared || this.runEnded || this.progression.state !== 'PLAYING') return;
     if (room.type === 'EVENT' && room.circleChoice !== 'CHALLENGE') return;
     room.cleared = true;
+    this.squad.roster.finishCombatSupply(room.id);
+    this.squad.syncRoster();
     this.stats.roomsCleared++;
     soundManager.playPowerup();
     if (room.type === 'ELITE') this.squad.roster.offerRelic(room);
@@ -1324,7 +1335,8 @@ export class GameScene extends Phaser.Scene {
     this.stats.bossesDefeated = this.progression.bossesDefeated;
     legacyProfile.recordBosses(this.squad.hero.classId,this.stats.bossesDefeated);
     if (this.progression.index >= 4) this.stats.bossDefeated = true;
-    this.squad.roster.grantReward(result.minerals, result.freeSummons, 'boss', this.progression.current.bossId);
+    const bossMinerals = this.squad.roster.rewardForRoom(room.id, result.minerals);
+    this.squad.roster.grantReward(bossMinerals, result.freeSummons, 'boss', this.progression.current.bossId);
     this.squad.roster.recordEconomy('stageEnd');
     if (result.choiceRequired) { this.refreshHud(); this.saveCheckpoint(); this.openEndlessChoice(); return; }
     if (result.victory) {
@@ -1338,7 +1350,7 @@ export class GameScene extends Phaser.Scene {
       return;
     }
     this.saveCheckpoint();
-    this.openSquadModal(`보상 +${result.minerals} ◆ · T1 무료 소환권 +1 · 다음 진입 시 HP 40% 회복`, true);
+    this.openSquadModal(`보상 +${bossMinerals} ◆ · T1 무료 소환권 +1 · 다음 진입 시 HP 40% 회복`, true);
   }
 
   private advanceStage(): void {
@@ -1352,6 +1364,8 @@ export class GameScene extends Phaser.Scene {
     this.stats.stageIndex = this.progression.index;
     this.squad.roster.stageIndex = this.progression.index;
     this.gridManager = new RoomGridManager(this.progression.current);
+    this.squad.roster.beginStageEconomy(this.progression.current,
+      this.gridManager.grid.flat().filter((room): room is RoomNode => !!room), this.progression.mutation);
     this.progression.finishTransition();
     this.enterRoom(this.gridManager.getCurrentRoom(), null);
     this.squad.roster.recordEconomy('stageStart');

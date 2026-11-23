@@ -25,6 +25,7 @@ export class Enemy extends Phaser.Physics.Arcade.Sprite {
   private static nextLifeId = 0;
   public lifeId = 0;
   public rewardsClaimed = false;
+  public rewardEligible = false;
   public spec: EnemySpec = ENEMY_SPECS.SWARMER;
   public monster:RegionalMonster|null=null;
   private regionalArt=false;
@@ -74,6 +75,7 @@ export class Enemy extends Phaser.Physics.Arcade.Sprite {
   ): void {
     this.lifeId = ++Enemy.nextLifeId;
     this.rewardsClaimed = false;
+    this.rewardEligible = false;
     this.burn.clear();
     this.poison.clear();
     this.onSpecial = undefined;

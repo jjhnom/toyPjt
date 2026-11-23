@@ -1,7 +1,7 @@
 import type { DroneInstanceData } from '../types/game';
 
 export type EconomyReason = 'kill' | 'room' | 'boss' | 'circle' | 'sell'
-  | 'summon' | 'combine' | 'promotion' | 'quickCraft' | 'upgrade' | 'relic' | 'awakening' | 'service' | 'supply' | 'deployment' | 'stageStart' | 'stageEnd';
+  | 'summon' | 'combine' | 'promotion' | 'quickCraft' | 'upgrade' | 'research' | 'combatSupply' | 'relic' | 'awakening' | 'service' | 'supply' | 'deployment' | 'stageStart' | 'stageEnd';
 export interface EconomyState {
   stageIndex: number;
   minerals: number;

@@ -89,7 +89,7 @@ export class PlayerSquad {
     if (!useful) return null;
     const stateKey = `${this.health.currentHp}/${this.health.maxHp}|` + this.drones.map(unit =>
       `${unit.id}:${unit.health.currentHp}/${unit.health.maxHp}`).sort().join('|');
-    return { id, cost: SERVICES[id].cost, stateKey };
+    return { id, cost: this.roster.serviceCost(id), stateKey };
   }
 
   /** Management owns authorization; validate all targets and the quote before the single debit. */
@@ -114,9 +114,10 @@ export class PlayerSquad {
     if (!combatActive || this.health.isDead || this.activeLeft > 0) return false;
     let healed = 0;
     const ability=HERO_CLASSES[this.hero.classId];
+    const requested = Math.round(ability.heal * this.upgradeEffects.researchHealth);
     const heal = (target: HealthComponent, x: number, y: number) => {
-      const effective = target.isDead ? 0 : target.heal(ability.heal);
-      this.measurements?.recordHealing('COMMAND_HEAL', target === this.health ? 'leader' : 'unit', ability.heal, effective, target.isDead);
+      const effective = target.isDead ? 0 : target.heal(requested);
+      this.measurements?.recordHealing('COMMAND_HEAL', target === this.health ? 'leader' : 'unit', requested, effective, target.isDead);
       if (effective > 0) { healed += effective; this.effect?.('heal', x, y, 'HERBAL_PRIEST'); }
     };
     heal(this.health, this.leader.x, this.leader.y);
@@ -145,7 +146,9 @@ export class PlayerSquad {
     const before = heroBaseStats(this.hero.level,this.hero.classId,this.hero.permanent).maxHp;
     const levels = this.hero.recordKill(kind, xp);
     if (levels > 0) {
-      this.health.maxHp += heroBaseStats(this.hero.level,this.hero.classId,this.hero.permanent).maxHp - before;
+      const added = heroBaseStats(this.hero.level,this.hero.classId,this.hero.permanent).maxHp - before;
+      this.health.maxHp += added * this.upgradeEffects.researchHealth;
+      this.appliedHeroHealthBonus += added * (this.upgradeEffects.researchHealth - 1);
       this.refreshHeroWeapon();
     }
     return levels;
@@ -153,7 +156,8 @@ export class PlayerSquad {
 
   public syncRoster(): void {
     const hadRelicHealing = this.upgradeEffects.relicHealing;
-    this.upgradeEffects = resolveUpgradeEffects(this.roster.upgrades, this.roster.relicIds(), this.hero.talents, resolveSynergies(this.roster.units));
+    this.upgradeEffects = resolveUpgradeEffects(this.roster.upgrades, this.roster.relicIds(), this.hero.talents, resolveSynergies(this.roster.units), this.roster.research,
+      this.roster.activeCombatSupply?.id === 'POWER' ? 1.1 : 1);
     this.activeLeft = Math.min(this.activeLeft, this.activeDuration());
     if (hadRelicHealing !== this.upgradeEffects.relicHealing) this.relicHealLeft = RELIC_HEAL_INTERVAL_MS;
     const deployed = this.roster.units.filter(unit => unit.deployed);
@@ -179,7 +183,7 @@ export class PlayerSquad {
 
   private refreshHeroWeapon(): void {
     const spec = heroWeaponSpec(this.hero.level,this.hero.classId,this.hero.permanent);
-    spec.damage += this.upgradeEffects.heroAttack;
+    spec.damage = (spec.damage + this.upgradeEffects.heroAttack) * this.upgradeEffects.researchAttack;
     this.heroWeapon.setSpec(spec);
   }
 
@@ -189,8 +193,10 @@ export class PlayerSquad {
   }
 
   private applyUpgradeEffects(): void {
-    this.health.maxHp += this.upgradeEffects.heroHealth - this.appliedHeroHealthBonus;
-    this.appliedHeroHealthBonus = this.upgradeEffects.heroHealth;
+    const baseHp = heroBaseStats(this.hero.level, this.hero.classId, this.hero.permanent).maxHp;
+    const bonus = (baseHp + this.upgradeEffects.heroHealth) * this.upgradeEffects.researchHealth - baseHp;
+    this.health.maxHp += bonus - this.appliedHeroHealthBonus;
+    this.appliedHeroHealthBonus = bonus;
     this.health.currentHp = Math.min(this.health.currentHp, this.health.maxHp);
     this.health.damageReduction = this.upgradeEffects.damageReduction;
     this.refreshHeroWeapon();
@@ -263,6 +269,17 @@ export class PlayerSquad {
     }
   }
 
+  public beginCombatSupply(roomId: string): void {
+    const id = this.roster.activateCombatSupply(roomId);
+    if (!id) return;
+    this.syncRoster();
+    if (id === 'WARD') {
+      for (const health of [this.health, ...this.drones.map(unit => unit.health)]) {
+        if (!health.isDead) health.applyShield(Math.round(health.maxHp * .15), this.scene.time.now + 8000);
+      }
+    }
+  }
+
   /** Real room transitions give survivors the same minimum HP as a room revival. */
   public recoverForRoomEntry(): void {
     this.reviveFallen();
@@ -295,15 +312,17 @@ export class PlayerSquad {
 
   private heal(target: HealthComponent, x: number, y: number, amount: number, source: DroneArchetype): void {
     const dead = target.isDead;
+    amount = Math.round(amount * this.upgradeEffects.researchHealth);
     const effective = dead ? 0 : target.heal(amount);
     this.measurements?.recordHealing(source, target === this.health ? 'leader' : 'unit', amount, effective, dead);
     if (effective > 0) this.effect?.('heal', x, y, source);
   }
 
   private healFromRelic(target: HealthComponent, x: number, y: number): void {
-    const effective = target.isDead ? 0 : target.heal(RELIC_HEAL_AMOUNT);
+    const requested = Math.round(RELIC_HEAL_AMOUNT * this.upgradeEffects.researchHealth);
+    const effective = target.isDead ? 0 : target.heal(requested);
     this.measurements?.recordHealing('SEED_CHALICE', target === this.health ? 'leader' : 'unit',
-      RELIC_HEAL_AMOUNT, effective, target.isDead);
+      requested, effective, target.isDead);
     if (effective > 0) this.effect?.('heal', x, y, 'HERBAL_PRIEST');
   }
 
@@ -339,7 +358,7 @@ export class PlayerSquad {
       } else if (drone.archetype === 'EARTH_DEITY' && time - drone.lastSkillAt >= UNIQUE_SKILLS.deity.cooldownMs) {
         drone.lastSkillAt = time;
         const radiusSq = UNIQUE_SKILLS.deity.radius ** 2;
-        const amount = UNIQUE_SKILLS.deity.shieldHp * drone.star;
+        const amount = Math.round(UNIQUE_SKILLS.deity.shieldHp * drone.star * this.upgradeEffects.researchHealth);
         if ((this.leader.x - drone.x) ** 2 + (this.leader.y - drone.y) ** 2 <= radiusSq) {
           this.health.applyShield(amount, time + UNIQUE_SKILLS.deity.durationMs);
           this.effect?.('shield', this.leader.x, this.leader.y, drone.archetype);

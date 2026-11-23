@@ -48,7 +48,7 @@ export class BattleTopHud {
     this.hpBar.clear();this.barFrame(this.hpBar,r.x,r.y,r.width,r.height,FANTASY.gold);
     if(width>0)this.hpBar.fillStyle(BATTLE_UI.color.hp).fillGradientStyle(0xff709e,0xff4c8b,0xd9265b,0xce1e59,1)
       .fillRect(r.x+6,r.y+4,width,r.height-8).fillStyle(0xffd0e2,.5).fillRect(r.x+6,r.y+4,width,2);
-    setHudText(this.hp,`HP ${hp} / ${maxHp}`,r.width-12);
+    setHudText(this.hp,`HP ${Math.ceil(hp)} / ${Math.ceil(maxHp)}`,r.width-12);
   }
 
   setProgress(name:string,level:number,xp:number,next:number):void {

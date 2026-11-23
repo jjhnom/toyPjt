@@ -58,7 +58,8 @@ try {
   // Touch-cancel on a passive card cannot steer the paused leader or charge a purchase.
   const rect=await evaluate("document.querySelector('canvas').getBoundingClientRect().toJSON()");
   const point=(x,y)=>({x:rect.x+x*rect.width/720,y:rect.y+y*rect.height/1280});
-  await send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[point(120,350),point(450,550)]});
+  const passive=await evaluate(`['upgrade-title-squadAttack','upgrade-title-squadSpeed'].map(name=>{const r=ss.children.getByName(name).getBounds();return{x:r.centerX,y:r.centerY};})`);
+  await send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:passive.map(p=>point(p.x,p.y))});
   await send('Input.dispatchTouchEvent',{type:'touchCancel',touchPoints:[]});
   assert.deepEqual(await state(),first);assert.equal(await evaluate('gs.joystick.dirX===0 && gs.joystick.dirY===0'),true);
 

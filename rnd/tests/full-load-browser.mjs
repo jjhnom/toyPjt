@@ -4,7 +4,8 @@ import {browserSession,sleep} from './helpers/browser-session.mjs';
 import {installPerformanceFixture} from './helpers/performance-fixture.mjs';
 
 const selectedTeam=process.env.SMASH_FULL_LOAD_TEAM;
-const out=selectedTeam==='legendary'?'artifacts/full-load-legendary-20261119':'artifacts/full-load-20261119',browser=await browserSession();
+const growth=process.env.SMASH_FULL_LOAD_GROWTH==='1';
+const out=process.env.SMASH_FULL_LOAD_OUTPUT??(selectedTeam==='legendary'?'artifacts/full-load-legendary-20261119':'artifacts/full-load-20261119'),browser=await browserSession();
 const {evaluate,click,waitFor,send}=browser;
 const report={startedAt:new Date().toISOString(),cases:[]};
 try{
@@ -21,6 +22,7 @@ try{
  await click('MenuScene','new-run');await waitFor("smash.scene.isActive('GameScene')");
  report.environment=await evaluate(`(()=>{window.gs=smash.scene.getScene('GameScene');const gl=smash.renderer.gl,e=gl?.getExtension('WEBGL_debug_renderer_info');return{gpu:e?gl.getParameter(e.UNMASKED_RENDERER_WEBGL):null,viewport:[innerWidth,innerHeight],audio:audio.getDiagnostics(),music:music.getDiagnostics(),master:1,sfx:1};})()`);
  assert.ok(report.environment.gpu&&!/swiftshader|llvmpipe|software|basic render|warp/i.test(report.environment.gpu),'hardware renderer required');
+ report.growthProfile=growth?{research:{power:30,vitality:15},supply:'POWER'}:null;
  await installPerformanceFixture(evaluate);
  await evaluate(`window.soundCase=null;window.nativePlay=audio.playSound;
   audio.playSound=function(id,...args){const before=this.counters.played;nativePlay.call(this,id,...args);if(soundCase){soundCase.requests[id]=(soundCase.requests[id]??0)+1;if(this.counters.played>before)soundCase.admitted[id]=(soundCase.admitted[id]??0)+1;}};
@@ -37,8 +39,10 @@ try{
    const members=${JSON.stringify(teams[team])};
    if(members.length!==SQUAD_LIMITS.deployed)throw Error('Fixture must fill current deployment limit');
    gs.clearEncounter();audio.stopVoices(false);
-   gs.squad.roster.units=members.map((archetype,i)=>({id:'load-'+i,archetype,tier:UNIT_TYPES[archetype].tier,star:3,deployed:true}));gs.squad.syncRoster();
+   gs.squad.roster.units=members.map((archetype,i)=>({id:'load-${pass}-${team}-${crossfade}-'+i,archetype,tier:UNIT_TYPES[archetype].tier,star:3,deployed:true}));gs.squad.syncRoster();
    if(gs.squad.drones.length!==SQUAD_LIMITS.deployed)throw Error('Deployment did not fill all slots');
+   if(gs.squad.drones.some((unit,i)=>unit.archetype!==members[i]||unit.star!==3))throw Error('Live party differs from fixture');
+   if(${growth}){gs.squad.roster.research={power:30,vitality:15};gs.squad.roster.activeCombatSupply=undefined;gs.squad.roster.combatSupply='POWER';gs.squad.beginCombatSupply('load-fixture');}
    audio.setEnabled(${mode!=='off'});music.play(gs,'${mode==='boss'?'bgm_twilight':'bgm_battle'}');
    const start=audio.getDiagnostics();soundCase={requests:{},admitted:{}};
    const observed={samples:0,maxVoices:0,maxTracks:0,bgmRunningSamples:0,bgmProgressSamples:0,contextRunningSamples:0,guardedSfxPeak:0,guardedSfxClippedSamples:0};

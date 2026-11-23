@@ -10,6 +10,9 @@ import { isRelicRewards, parseRelicSource } from './RelicRewards';
 import { RELIC_HEAL_INTERVAL_MS } from '../config/relicData';
 import { validAwakening, SUPPLY_CHOICES } from '../config/expeditionFacilities';
 import { sideSupplyCandidate } from './SideSupply';
+import { emptyResearch, isResearchLevels } from '../config/researchData';
+import { validEndlessEconomy } from './EndlessEconomy';
+import { isCombatSupplyId } from '../config/combatSupplyData';
 
 export const RUN_SAVE_KEY = 'smash.run-checkpoint.v1';
 export const RUN_SAVE_BACKUP_KEY = 'smash.run-checkpoint.backup';
@@ -37,7 +40,10 @@ export function isRunCheckpoint(value: unknown): value is RunCheckpoint {
   if (value.relicHealRemainingMs !== undefined && (!remaining(value.relicHealRemainingMs, RELIC_HEAL_INTERVAL_MS) ||
       (!roster.relicRewards?.some(reward => reward.relicId === 'SEED_CHALICE') && value.relicHealRemainingMs !== RELIC_HEAL_INTERVAL_MS))) return false;
   if (roster.upgrades !== undefined && !isUpgradeLevels(roster.upgrades)) return false;
-  const effects = resolveUpgradeEffects(roster.upgrades ?? emptyUpgrades());
+  if (roster.combatSupply !== undefined && (!isCombatSupplyId(roster.combatSupply) || (stats.stageIndex as number) < 5)) return false;
+  if (roster.research !== undefined && (!isResearchLevels(roster.research) ||
+      ((stats.stageIndex as number) < 5 && (roster.research.power > 0 || roster.research.vitality > 0)))) return false;
+  const effects = resolveUpgradeEffects(roster.upgrades ?? emptyUpgrades(), [], [], undefined, roster.research ?? emptyResearch());
   if (value.hero !== undefined && (!isHeroSnapshot(value.hero) ||
       value.hero.kills.hero + value.hero.kills.unit + value.hero.kills.environment > (stats.enemiesDefeated as number))) return false;
   const bossCleared = modern && value.phase === 'stage-cleared';
@@ -91,6 +97,8 @@ export function isRunCheckpoint(value: unknown): value is RunCheckpoint {
     deployed.delete(unit.id);
   }
   if (!validGrid(value.grid, stats.stageIndex, modern ? value : undefined)) return false;
+  if (roster.endlessEconomy !== undefined && (!modern || !validEndlessEconomy(roster.endlessEconomy,
+      getStageDefinition(stats.stageIndex)!, (value.grid as (RoomNode | null)[][]).flat().filter((room): room is RoomNode => !!room), mutation))) return false;
   // Historical sources retain canonical coordinates; current-stage sources must be actual cleared elites.
   for (const reward of roster.relicRewards ?? []) {
     const source = parseRelicSource(reward.sourceRoomId)!;

@@ -19,6 +19,8 @@ import { AWAKENING, SERVICES, SIDE_SUPPLY, awakeningConsent } from '../config/ex
 import type { PlayerSquad } from '../entities/PlayerSquad';
 import type { RoomNode, ServiceQuote, SupplyChoice } from '../types/game';
 import { resolveSynergies, SYNERGY_IDS, SYNERGIES } from '../config/synergyData';
+import { RESEARCH_IDS, RESEARCH_NAMES, researchMultiplier } from '../config/researchData';
+import { COMBAT_SUPPLY_IDS, COMBAT_SUPPLIES } from '../config/combatSupplyData';
 
 interface SquadSceneData { roster: SquadRoster; hero?: HeroProgression; message: string; onClose: () => void;
   onChanged?: () => boolean; closeLabel?: string; stageSummary?: string; squad?: PlayerSquad;
@@ -36,9 +38,10 @@ export class SquadScene extends Phaser.Scene {
   private availableOnly = false;
   private quickMode = false;
   private upgradeMode = false;
+  private researchMode = false;
   private relicMode = false;
   private talentMode = false;
-  private facilityMode: 'awakening' | 'service' | 'supply' | 'synergy' | null = null;
+  private facilityMode: 'awakening' | 'service' | 'supply' | 'synergy' | 'combatSupply' | null = null;
   private confirmation: { detail: string; confirm: () => void } | null = null;
   private quickTier: DroneTier | null = null;
   private quickQuote: QuickCraftPlan | null = null;
@@ -59,6 +62,7 @@ export class SquadScene extends Phaser.Scene {
     this.availableOnly = false;
     this.quickMode = false;
     this.upgradeMode = false;
+    this.researchMode = false;
     this.relicMode = data.roster.pendingRelicReward() !== null;
     this.talentMode = (data.hero?.pendingTalents() ?? 0) > 0;
     if (this.talentMode) this.relicMode = false;
@@ -81,13 +85,13 @@ export class SquadScene extends Phaser.Scene {
       primary:y>=1190,icon:y>=1190?'swords':undefined,hitHeight:height>=88?108:height});
   }
 
-  private transact(action: () => boolean, successMessage = '적용 완료', failureMessage = '재료·잔액·공간 또는 출전 제한을 확인하세요'): void {
+  private transact(action: () => boolean, successMessage = '적용 완료', failureMessage = '재료·잔액·공간 또는 출전 제한을 확인하세요', persisted = false): void {
     if (this.closed) return;
     // Lock this rendered set immediately; a new render shows the committed state.
     this.input.enabled = false;
     const success = action();
     this.message = success ? successMessage : failureMessage;
-    if (success && this.dataSource.onChanged?.() === false) this.message += ' · 저장 실패: 이전 저장 지점은 유지됩니다';
+    if (success && !persisted && this.dataSource.onChanged?.() === false) this.message += ' · 저장 실패: 이전 저장 지점은 유지됩니다';
     if (success) soundManager.playPowerup();
     this.render();
     this.input.enabled = true;
@@ -107,14 +111,14 @@ export class SquadScene extends Phaser.Scene {
     uiIcon(this,'gem',56,130,26);
     this.text(76,114,`${roster.minerals}   ·   보유 ${roster.units.length}/${SQUAD_LIMITS.owned}   ·   출전 ${deployedCount}/${SQUAD_LIMITS.deployed}`,25,'#f3c64d').setName('squad-resource-summary');
     this.text(44,153,this.message,18,'#d5c3e6').setWordWrapWidth(620).setName('squad-message');
-    fantasyButton(this,80,1100,104,88,this.quickMode?'일반\n메뉴':'간편\n제작',()=>{
+    fantasyButton(this,80,1096,104,88,this.quickMode?'일반\n메뉴':'간편\n제작',()=>{
       this.quickMode = !this.quickMode; this.facilityMode = null; this.upgradeMode = false; this.relicMode = this.talentMode = false; this.quickQuote = null; this.page = 0; this.render();
     },{fontSize:22,selected:this.quickMode,hitWidth:108,hitHeight:108}).setName('quick-craft-open');
-    fantasyButton(this,528,1100,104,88,this.facilityMode?'일반\n메뉴':'각성·\n서비스',()=>{
+    fantasyButton(this,528,1096,104,88,this.facilityMode?'일반\n메뉴':'각성·\n서비스',()=>{
       this.facilityMode = this.facilityMode ? null : 'awakening'; this.quickMode = this.upgradeMode = this.relicMode = this.talentMode = false;
       this.page = 0; this.render();
     },{fontSize:20,selected:!!this.facilityMode,hitWidth:108,hitHeight:108}).setName('facility-open');
-    fantasyButton(this,192,1100,104,88,this.upgradeMode?'일반\n메뉴':'원정\n강화',()=>{
+    fantasyButton(this,192,1096,104,88,this.upgradeMode?'일반\n메뉴':'원정\n성장',()=>{
       this.upgradeMode = !this.upgradeMode; this.facilityMode = null; this.quickMode = false; this.relicMode = this.talentMode = false; this.quickQuote = null; this.render();
     },{fontSize:22,selected:this.upgradeMode,hitWidth:108,hitHeight:108}).setName('upgrade-open');
     const tabs = [['summon', '소환', 'summon'], ['combine', '조합', 'merge'], ['roster', '편성', 'helmet']] as const;
@@ -141,16 +145,16 @@ export class SquadScene extends Phaser.Scene {
       this.renderRoster();
     }
     const ownedRelics = roster.relicIds().length, pendingRelics = roster.relicRewards.filter(reward => reward.relicId === null).length;
-    fantasyButton(this,304,1100,104,88,this.relicMode?'일반\n메뉴'
+    fantasyButton(this,304,1096,104,88,this.relicMode?'일반\n메뉴'
       :`유물\n${pendingRelics?`대기 ${pendingRelics}`:`${ownedRelics}/${RELIC_LIMIT}`}`,()=>{
       this.relicMode = !this.relicMode; this.facilityMode = null; this.talentMode = this.upgradeMode = this.quickMode = false; this.quickQuote = null; this.render();
     },{fontSize:22,selected:this.relicMode,hitWidth:108,hitHeight:108}).setName('relic-open');
     const hero = this.dataSource.hero, pendingTalents = hero?.pendingTalents() ?? 0;
-    fantasyButton(this,416,1100,104,88,this.talentMode?'일반\n메뉴'
+    fantasyButton(this,416,1096,104,88,this.talentMode?'일반\n메뉴'
       :`재능\n${pendingTalents?`대기 ${pendingTalents}`:`${hero?.talents.length??0}개`}`,()=>{
       this.talentMode = !this.talentMode; this.facilityMode = null; this.relicMode = this.upgradeMode = this.quickMode = false; this.quickQuote = null; this.render();
     },{enabled:!!hero,fontSize:22,selected:this.talentMode,hitWidth:108,hitHeight:108}).setName('talent-open');
-    fantasyButton(this,640,1100,104,88,'원정\n도감',()=>{
+    fantasyButton(this,640,1096,104,88,'원정\n도감',()=>{
       if(!this.closed&&!this.confirmation&&!this.scene.isActive('CodexScene'))this.scene.launch('CodexScene');
     },{fontSize:22,hitWidth:108,hitHeight:108}).setName('codex-open');
     this.button(GAME_WIDTH/2,1210,648,this.dataSource.closeLabel??'정비를 마치고 전장으로',()=>{
@@ -351,10 +355,10 @@ export class SquadScene extends Phaser.Scene {
 
   private renderFacilities(): void {
     const roster = this.dataSource.roster;
-    (['awakening','service','supply','synergy'] as const).forEach((mode, i) => fantasyButton(this,105+i*170,326,154,88,
-      `${this.facilityMode === mode ? '● ' : ''}${{awakening:'유닛 각성',service:'회복 서비스',supply:'보급 보상',synergy:'편성 시너지'}[mode]}`, () => {
+    (['awakening','service','supply','synergy','combatSupply'] as const).forEach((mode, i) => fantasyButton(this,88+i*136,332,128,80,
+      `${{awakening:'유닛\n각성',service:'회복\n서비스',supply:'보급\n보상',synergy:'편성\n시너지',combatSupply:'전투\n보급'}[mode]}`, () => {
         this.facilityMode = mode; this.page = 0; this.render();
-      },{fontSize:21,selected:this.facilityMode===mode}).setName(`facility-${mode}`));
+      },{fontSize:20,selected:this.facilityMode===mode,hitHeight:96}).setName(`facility-${mode}`));
     if (this.facilityMode === 'awakening') {
       this.text(44,374,'★3 개체 · 공격/최대 HP +5%씩 · 최대 10단계',21,'#d9c287');
       this.text(44,406,'현재 HP 유지 · 조합/판매 시 각성 소멸',20,'#b6c0c8');
@@ -374,14 +378,28 @@ export class SquadScene extends Phaser.Scene {
     } else if (this.facilityMode === 'service') {
       this.text(44,382,'출전 아군 대상 · 대상이 없으면 구매 불가',22,'#d9c287');
       (['HEAL','REVIVE'] as const).forEach((id,i)=>{
-        const def=SERVICES[id],quote=this.dataSource.squad?.serviceQuote(id),y=430+i*254;
+        const def=SERVICES[id],quote=this.dataSource.squad?.serviceQuote(id),cost=roster.serviceCost(id),y=430+i*254;
         pixelPanel(this,36,y,648,226);
         this.text(60,y+22,def.name,26);
         this.text(60,y+70,def.description,19,'#b6c0c8').setWordWrapWidth(580).setLineSpacing(12);
-        fantasyButton(this,360,y+178,568,52,quote?`${def.cost} ◆ · ${def.name}`:'적용할 대상 없음',()=>{
+        fantasyButton(this,360,y+178,568,52,quote?`${cost} ◆ · ${def.name}`:'적용할 대상 없음',()=>{
           if(quote) this.transact(()=>this.dataSource.onService?.(quote)??false,`${def.name} 완료`,'대상/잔액/정비 상태가 바뀌었습니다.');
-        },{enabled:!!quote&&!!this.dataSource.onService&&roster.minerals>=def.cost,fontSize:25,primary:true,hitHeight:88}).setName(`service-${id}`);
+        },{enabled:!!quote&&!!this.dataSource.onService&&roster.minerals>=cost,fontSize:25,primary:true,hitHeight:96}).setName(`service-${id}`);
       });
+    } else if (this.facilityMode === 'combatSupply') {
+      this.text(44,382,roster.combatSupply ? `${COMBAT_SUPPLIES[roster.combatSupply].name} 준비됨 · 다음 전투 방 1회` : '다음 전투 방에 쓸 보급을 하나만 선택하세요.',21,'#d9c287').setName('combat-supply-status');
+      COMBAT_SUPPLY_IDS.forEach((id,i)=>{
+        const quote=roster.combatSupplyQuote(id),def=COMBAT_SUPPLIES[id],y=430+i*250;
+        pixelPanel(this,36,y,648,226);
+        this.text(60,y+22,def.name,27);
+        this.text(60,y+75,def.description,20,'#cfb7ff').setWordWrapWidth(580);
+        fantasyButton(this,360,y+175,568,64,quote?`${quote.cost} ◆ · 준비`:roster.stageIndex<5?'S6부터 구매':'보급 1개 준비 중',()=>{
+          if(!quote)return;
+          this.transact(()=>roster.buyCombatSupply(quote,()=>this.dataSource.onChanged?.()??true),`${def.name} 준비 · 다음 전투 방에서 사용합니다.`,'잔액·견적 또는 저장 상태를 확인하세요. 차감되지 않았습니다.',true);
+        },{enabled:!!quote&&roster.minerals>=quote.cost,fontSize:23,primary:true,hitHeight:96}).setName(`combat-supply-buy-${id}`);
+      });
+      this.text(44,956,'전투 시작 시 적용 · 종료 시 소멸 · 중첩 불가',19,'#d9c287');
+      this.text(44,995,'정비·치유의 샘에서는 사용되지 않습니다.',18,'#b6c0c8');
     } else if (this.facilityMode === 'supply') {
       const room=this.dataSource.supplyRoom, pending=!!room&&room.supplyChoice===undefined;
       this.text(44,382,'보급고 · 우회 경로의 추가 선택 보상',24,'#d9c287');
@@ -456,23 +474,55 @@ export class SquadScene extends Phaser.Scene {
 
   private renderUpgrades(): void {
     const roster = this.dataSource.roster;
-    this.text(44, 272, '원정 강화 · 효과와 다음 비용을 확인하세요', 20, '#d9c287');
+    this.text(44, 272, '원정 성장 · 현재 효과와 다음 비용', 20, '#d9c287');
+    for (const [i, research] of [false, true].entries()) {
+      fantasyButton(this, 195 + i * 330, 332, 300, 60, research ? '원정 연구 · S6부터' : '기본 강화', () => {
+        this.researchMode = research; this.render();
+      }, { fontSize: 22, selected: this.researchMode === research, hitHeight: 96 }).setName(research ? 'research-tab' : 'upgrade-tab');
+    }
+    if (this.researchMode) { this.renderResearch(); return; }
     UPGRADE_IDS.forEach((id, i) => {
-      const x = 36 + (i % 2) * 330, y = 317 + Math.floor(i / 2) * 208;
+      const x = 36 + (i % 2) * 330, y = 375 + Math.floor(i / 2) * 184;
       const def = UPGRADES[id], level = roster.upgrades[id], quote = roster.upgradeQuote(id);
-      pixelPanel(this, x, y, 318, 190);
+      pixelPanel(this, x, y, 318, 178);
       this.text(x + 18, y + 16, def.name, 23).setName(`upgrade-title-${id}`);
-      this.text(x + 18, y + 51, `Lv.${level} / ${def.maxLevel}`, 19, '#cfb7ff').setName(`upgrade-level-${id}`);
-      this.text(x + 18, y + 83, `${upgradeEffectLabel(id, level)}${quote ? ` → ${upgradeEffectLabel(id, level + 1)}` : ' · 최대'}`,
+      this.text(x + 190, y + 21, `Lv.${level} / ${def.maxLevel}`, 16, '#cfb7ff').setName(`upgrade-level-${id}`);
+      this.text(x + 18, y + 60, `${upgradeEffectLabel(id, level)}${quote ? ` → ${upgradeEffectLabel(id, level + 1)}` : ' · 최대'}`,
         16, '#b6c0c8').setWordWrapWidth(282).setName(`upgrade-effect-${id}`);
-      fantasyButton(this, x + 159, y + 150, 282, 50, quote ? `${quote.cost} ◆ 강화` : '상한 도달', () => {
+      fantasyButton(this, x + 159, y + 128, 282, 50, quote ? `${quote.cost} ◆ 강화` : '상한 도달', () => {
         if (!quote) return;
         this.transact(() => roster.buyUpgrade(quote), `${def.name} Lv.${quote.level + 1} · ${quote.cost} ◆ 사용`,
           '잔액 또는 강화 단계가 변경되었습니다. 다시 확인하세요.');
-      }, { enabled: !!quote && roster.minerals >= quote.cost, fontSize: 21, primary: true }).setName(`upgrade-buy-${id}`);
+      }, { enabled: !!quote && roster.minerals >= quote.cost, fontSize: 21, primary: true, hitHeight: 96 }).setName(`upgrade-buy-${id}`);
     });
     this.text(44, 964, '체력 강화는 회복 없이 최대 HP만 증가합니다.', 18, '#d9c287');
     this.text(44, 1000, '이번 원정에만 적용 · 공속 최대 2.5배 · 피해 감소 최대 50%', 17, '#b6c0c8');
+  }
+
+  private renderResearch(): void {
+    const roster = this.dataSource.roster, unlocked = roster.stageIndex >= 5;
+    this.text(44, 374, unlocked ? '마력석으로 계속 성장 · 본체와 분대 모두 적용' : 'S6 무한 원정에서 해금됩니다.', 20, '#d9c287').setName('research-status');
+    RESEARCH_IDS.forEach((id, i) => {
+      const y = 428 + i * 250, level = roster.research[id];
+      pixelPanel(this, 36, y, 648, 228);
+      this.text(58, y + 16, `${RESEARCH_NAMES[id]} Lv.${level}`, 27).setName(`research-level-${id}`);
+      const multiplier = researchMultiplier(id, level), next = researchMultiplier(id, level + 1);
+      this.text(58, y + 63, `${id === 'power' ? '공격력' : '최대 HP·회복·보호막'} ×${multiplier.toFixed(3)} → ×${next.toFixed(3)}`, 21, '#cfb7ff');
+      for (const [j, count] of ([1, 5] as const).entries()) {
+        const quote = roster.researchQuote(id, count);
+        fantasyButton(this, 198 + j * 324, y + 170, 292, 64,
+          quote ? `${count}회 · ${quote.cost} ◆` : 'S6부터 구매', () => {
+            if (!quote) return;
+            this.transact(() => {
+              const result = roster.buyResearch(quote, () => this.dataSource.onChanged?.() ?? true);
+              if (!result) this.dataSource.squad?.syncRoster();
+              return result;
+            }, `${RESEARCH_NAMES[id]} +${count} · ${quote.cost} ◆ 사용`, '잔액·견적 또는 저장 상태를 확인하세요. 차감되지 않았습니다.', true);
+          }, { enabled: !!quote && roster.minerals >= quote.cost, fontSize: 21, primary: true, hitHeight: 96 }).setName(`research-buy-${id}-${count}`);
+      }
+    });
+    this.text(44, 949, '최대 HP 증가는 현재 HP 회복·부활을 주지 않습니다.', 18, '#d9c287');
+    this.text(44, 988, '이어하기에 보존 · 새 모험에서 초기화 · 3성 유닛은 각성도 가능', 16, '#b6c0c8');
   }
 
   private renderQuickCraft(): void {

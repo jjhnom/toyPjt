@@ -209,6 +209,9 @@ export interface RunStats {
 }
 
 export interface RosterSnapshot {
+  combatSupply?: CombatSupplyId;
+  research?: ResearchLevels;
+  endlessEconomy?: EndlessEconomySnapshot;
   relicRewards?: RelicReward[];
   /** Missing in older v1/v2 saves means all expedition upgrades are level zero. */
   upgrades?: UpgradeLevels;
@@ -221,6 +224,19 @@ export interface RosterSnapshot {
 export type UpgradeId = 'squadAttack' | 'squadSpeed' | 'squadHealth' | 'heroAttack' | 'heroHealth' | 'defense';
 export type UpgradeLevels = Record<UpgradeId, number>;
 export interface UpgradeQuote { id: UpgradeId; level: number; cost: number }
+
+export type ResearchId = 'power' | 'vitality';
+export type ResearchLevels = Record<ResearchId, number>;
+export interface ResearchQuote { id: ResearchId; level: number; totalLevel: number; count: 1 | 5; cost: number }
+export type CombatSupplyId = 'POWER' | 'WARD';
+export interface CombatSupplyQuote { id: CombatSupplyId; stageIndex: number; cost: number }
+/** Versioned per-stage receipts. Missing means legacy rewards until the next stage. */
+export interface EndlessEconomySnapshot {
+  version: 1;
+  stageIndex: number;
+  mutation: MutationId;
+  rooms: { roomId: string; kills: number; claimed: boolean }[];
+}
 
 export type RelicId = 'COMMAND_BANNER' | 'SEED_CHALICE' | 'ARTISAN_SEAL';
 /** A bounded reward ledger: null is an unspent elite-room choice; each source and relic is unique. */

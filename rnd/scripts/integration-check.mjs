@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 
 // Sequential browsers avoid competing for rendering/CPU and give each suite an isolated profile.
 const suites=['browser-smoke','checkpoint-v2-browser','abilities-browser','facilities-browser',
-  'identity-browser','legacy-browser','endless-browser','class-balance-browser','boss-telegraph-browser','boss-audio-browser','audio-mix-browser','performance-browser','heap-snapshot-browser','full-load-browser'];
+  'identity-browser','legacy-browser','endless-browser','class-balance-browser','boss-telegraph-browser','boss-audio-browser','audio-mix-browser','performance-browser','heap-snapshot-browser','full-load-browser','endless-balance-browser','endless-growth-browser','upgrades-browser'];
 const args=process.argv.slice(2);
 const serve=args.includes('--serve');
 const requested=args.filter(arg=>arg!=='--serve');
@@ -68,7 +68,7 @@ try {
   }
   await save();
   // Timed profiling runs alone so routine integration runs do not skew its baseline.
-  for (const name of requested.length?requested:suites.filter(name=>!['performance-browser','heap-snapshot-browser','full-load-browser'].includes(name))) {
+  for (const name of requested.length?requested:suites.filter(name=>!['performance-browser','heap-snapshot-browser','full-load-browser','endless-balance-browser'].includes(name))) {
     if (interrupted) break;
     const row={name,status:'running',log:`${output}/${name}.log`};
     report.suites.push(row); await save();
